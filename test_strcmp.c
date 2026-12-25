@@ -1,363 +1,452 @@
-
 #define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE
+
 #include <criterion/criterion.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #include <time.h>
+#include <unistd.h>
+#include <sys/mman.h>
 #include "../include/libft.h"
 
-#define BUF_SIZE 160
-#define MAX_OFFSET 16
-#define MAX_N 70
+/*
+** Compilation (exemple) :
+**   gcc -O2 -Wall -Wextra test_strcmp.c ft_strcmp.c -lcriterion -o test_strcmp
+**
+** Tous les tests de signe comparent ft_strcmp a strcmp de la libc : seul le
+** SIGNE est compare (le standard ne garantit pas la valeur exacte).
+** Le test "valeur_difference" est facultatif : il verifie la convention 42
+** (difference des unsigned char). Supprime-le si ton ft_strcmp ne la suit pas.
+*/
 
-static int	sign(int x)
+#define BUFSZ 160
+
+static char g_a[BUFSZ] __attribute__((aligned(64)));
+static char g_b[BUFSZ] __attribute__((aligned(64)));
+
+static int  sign(int v)
 {
-	return ((x > 0) - (x < 0));
+    return ((v > 0) - (v < 0));
 }
 
-static void	fill_pattern(unsigned char *buf, int seed)
-{
-	int	i;
+/*
+** On evite cr_assert_* dans les grosses boucles (chaque assertion reussie
+** envoie un message au runner => tres lent). On ne declenche qu'en cas d'echec.
+*/
+#define CHECK(s1, s2, fmt, ...)                                              \
+    do {                                                                     \
+        int _got = sign(ft_strcmp((s1), (s2)));                              \
+        int _exp = sign(strcmp((s1), (s2)));                                 \
+        if (_got != _exp)                                                    \
+            cr_assert_fail("got=%d exp=%d | " fmt, _got, _exp, ##__VA_ARGS__);\
+    } while (0)
 
-	i = 0;
-	while (i < BUF_SIZE)
-	{
-		buf[i] = (unsigned char)(seed ^ (i * 7));
-		i++;
-	}
+/* Verifie dans les deux sens (a,b) et (b,a). */
+#define CHECK2(s1, s2, fmt, ...)                                             \
+    do {                                                                     \
+        CHECK((s1), (s2), fmt, ##__VA_ARGS__);                               \
+        CHECK((s2), (s1), "(inverse) " fmt, ##__VA_ARGS__);                  \
+    } while (0)
+
+/* buf = pad partout, puis 'x' * len a partir de off, puis '\0'. */
+static void build(char *buf, size_t off, size_t len, char pad)
+{
+    memset(buf, pad, BUFSZ);
+    memset(buf + off, 'x', len);
+    buf[off + len] = '\0';
 }
 
-/* Toutes les combinaisons de decalages et de longueurs. */
-/* Les chaines sont identiques, mais leur environnement est different. */
-Test(strcmp, egales_offsets_et_tailles)
-{
-	unsigned char	a[BUF_SIZE];
-	unsigned char	b[BUF_SIZE];
-	size_t			n;
-	int				o1;
-	int				o2;
+/* ------------------------------------------------------------------ */
+/*                           CAS SIMPLES                              */
+/* ------------------------------------------------------------------ */
 
-	for (o1 = 0; o1 < MAX_OFFSET; o1++)
-	{
-		for (o2 = 0; o2 < MAX_OFFSET; o2++)
-		{
-			for (n = 0; n < MAX_N; n++)
-			{
-				fill_pattern(a, 0xAA);
-				fill_pattern(b, 0x55);
-				memcpy(b + o2, a + o1, n);
-				a[o1 + n] = '\0';
-				b[o2 + n] = '\0';
-				cr_assert_eq(ft_strcmp((char *)a + o1,
-						(char *)b + o2), 0,
-					"chaines egales (o1=%d o2=%d n=%zu)", o1, o2, n);
-			}
-		}
-	}
+Test(ft_strcmp, cas_simples)
+{
+    cr_expect_eq(sign(ft_strcmp("", "")), 0);
+    cr_expect_eq(sign(ft_strcmp("", "a")), -1);
+    cr_expect_eq(sign(ft_strcmp("a", "")), 1);
+    cr_expect_eq(sign(ft_strcmp("abc", "abc")), 0);
+    cr_expect_eq(sign(ft_strcmp("abc", "abd")), -1);
+    cr_expect_eq(sign(ft_strcmp("abd", "abc")), 1);
+    cr_expect_eq(sign(ft_strcmp("abc", "ab")), 1);
+    cr_expect_eq(sign(ft_strcmp("ab", "abc")), -1);
+    cr_expect_eq(sign(ft_strcmp("hello world", "hello world")), 0);
+    cr_expect_eq(sign(ft_strcmp("hello world", "hello worle")), -1);
 }
 
-/* Une difference a chaque position possible. */
-/* Plusieurs valeurs sont testees pour verifier le signe. */
-Test(strcmp, difference_a_chaque_position)
+Test(ft_strcmp, arret_au_nul)
 {
-	unsigned char	deltas[] = {0x01, 0x7F, 0x80, 0xFF};
-	unsigned char	a[BUF_SIZE];
-	unsigned char	b[BUF_SIZE];
-	size_t			n;
-	size_t			pos;
-	size_t			d;
-	int				o1;
-	int				o2;
-
-	for (o1 = 0; o1 < MAX_OFFSET; o1++)
-	{
-		for (o2 = 0; o2 < MAX_OFFSET; o2++)
-		{
-			for (n = 1; n < MAX_N; n++)
-			{
-				for (pos = 0; pos < n; pos++)
-				{
-					for (d = 0; d < sizeof(deltas); d++)
-					{
-						fill_pattern(a, 0xAA);
-						fill_pattern(b, 0x55);
-						memcpy(b + o2, a + o1, n);
-						a[o1 + n] = '\0';
-						b[o2 + n] = '\0';
-						b[o2 + pos] ^= deltas[d];
-
-						cr_assert_eq(sign(ft_strcmp((char *)a + o1,
-								(char *)b + o2)),
-							sign(strcmp((char *)a + o1,
-								(char *)b + o2)),
-							"signe incorrect (o1=%d o2=%d n=%zu pos=%zu delta=0x%02X)",
-							o1, o2, n, pos, deltas[d]);
-
-						cr_assert_eq(sign(ft_strcmp((char *)b + o2,
-								(char *)a + o1)),
-							sign(strcmp((char *)b + o2,
-								(char *)a + o1)),
-							"signe incorrect, args inverses (o1=%d o2=%d n=%zu pos=%zu delta=0x%02X)",
-							o1, o2, n, pos, deltas[d]);
-					}
-				}
-			}
-		}
-	}
+    /* Ce qui suit le '\0' ne doit jamais etre compare. */
+    cr_expect_eq(sign(ft_strcmp("abc\0def", "abc\0xyz")), 0);
+    cr_expect_eq(sign(ft_strcmp("\0abc", "\0xyz")), 0);
+    cr_expect_eq(sign(ft_strcmp("abcdefgh\0A", "abcdefgh\0B")), 0);
 }
 
-/* Une difference apres le premier '\0' ne doit pas etre vue. */
-Test(strcmp, difference_apres_terminateur)
+Test(ft_strcmp, unsigned_char)
 {
-	unsigned char	a[BUF_SIZE];
-	unsigned char	b[BUF_SIZE];
-	size_t			n;
-	int				o1;
-	int				o2;
-
-	for (o1 = 0; o1 < MAX_OFFSET; o1++)
-	{
-		for (o2 = 0; o2 < MAX_OFFSET; o2++)
-		{
-			for (n = 0; n < MAX_N; n++)
-			{
-				fill_pattern(a, 0xAA);
-				memcpy(b, a, BUF_SIZE);
-				memcpy(b + o2, a + o1, n);
-				a[o1 + n] = '\0';
-				b[o2 + n] = '\0';
-
-				a[o1 + n + 1] = 0x11;
-				b[o2 + n + 1] = 0xFF;
-
-				cr_assert_eq(ft_strcmp((char *)a + o1,
-						(char *)b + o2), 0,
-					"difference apres le terminator prise en compte (o1=%d o2=%d n=%zu)",
-					o1, o2, n);
-			}
-		}
-	}
+    cr_expect_gt(ft_strcmp("\xff", "\x01"), 0);
+    cr_expect_gt(ft_strcmp("\x80", "\x7f"), 0);
+    cr_expect_gt(ft_strcmp("\xff", ""), 0);
+    cr_expect_lt(ft_strcmp("a", "\xff"), 0);
+    cr_expect_lt(ft_strcmp("\x7f", "\x80"), 0);
+    cr_expect_gt(ft_strcmp("abcdefgh\xff", "abcdefgh\x01"), 0);
+    cr_expect_lt(ft_strcmp("abcdefgh\x01", "abcdefgh\xff"), 0);
+    cr_expect_eq(sign(ft_strcmp("\xff\xfe\x80", "\xff\xfe\x80")), 0);
 }
 
-/* Verification de la comparaison des caracteres non signes. */
-Test(strcmp, comparaison_non_signee)
+/* Facultatif : convention 42 (difference des unsigned char). */
+Test(ft_strcmp, valeur_difference)
 {
-	unsigned char	pairs[][2] = {
-		{0x00, 0xFF},
-		{0xFF, 0x00},
-		{0x7F, 0x80},
-		{0x80, 0x7F},
-		{0xFE, 0xFF},
-		{0xFF, 0xFE}
-	};
-	unsigned char	a[BUF_SIZE];
-	unsigned char	b[BUF_SIZE];
-	size_t			p;
-	size_t			pos;
-	int				o1;
-	int				o2;
-
-	for (o1 = 0; o1 < 8; o1++)
-	{
-		for (o2 = 0; o2 < 8; o2++)
-		{
-			for (p = 0; p < sizeof(pairs) / sizeof(pairs[0]); p++)
-			{
-				for (pos = 0; pos < 40; pos++)
-				{
-					memset(a, 0x42, BUF_SIZE);
-					memset(b, 0x42, BUF_SIZE);
-					a[o1 + pos] = pairs[p][0];
-					b[o2 + pos] = pairs[p][1];
-					a[o1 + pos + 1] = '\0';
-					b[o2 + pos + 1] = '\0';
-
-					cr_assert_eq(sign(ft_strcmp((char *)a + o1,
-								(char *)b + o2)),
-							sign(strcmp((char *)a + o1,
-								(char *)b + o2)),
-						"signe incorrect (o1=%d o2=%d pos=%zu a=0x%02X b=0x%02X)",
-						o1, o2, pos, pairs[p][0], pairs[p][1]);
-				}
-			}
-		}
-	}
+    cr_expect_eq(ft_strcmp("a", "c"), -2);
+    cr_expect_eq(ft_strcmp("c", "a"), 2);
+    cr_expect_eq(ft_strcmp("abc", "ab"), 'c');
+    cr_expect_eq(ft_strcmp("ab", "abc"), -'c');
+    cr_expect_eq(ft_strcmp("\xff", "\x01"), 0xff - 0x01);
+    cr_expect_eq(ft_strcmp("abcdefgh1", "abcdefgh7"), '1' - '7');
 }
 
-/* Les chaines vides doivent toujours etre egales entre elles. */
-Test(strcmp, chaines_vides)
+Test(ft_strcmp, grande_chaine)
 {
-	cr_assert_eq(ft_strcmp("", ""), 0);
-	cr_assert_eq(ft_strcmp("", "a") < 0, 1);
-	cr_assert_eq(ft_strcmp("a", "") > 0, 1);
+    size_t  size = 1 << 20;
+    char    *a = malloc(size + 1);
+    char    *b = malloc(size + 1);
+
+    cr_assert_not_null(a);
+    cr_assert_not_null(b);
+    memset(a, 'a', size);
+    memset(b, 'a', size);
+    a[size] = '\0';
+    b[size] = '\0';
+    cr_expect_eq(sign(ft_strcmp(a, b)), 0);
+    b[size - 1] = 'b';
+    cr_expect_eq(sign(ft_strcmp(a, b)), -1);
+    cr_expect_eq(sign(ft_strcmp(b, a)), 1);
+    b[size - 1] = 'a';
+    b[size / 2] = 'b';
+    cr_expect_eq(sign(ft_strcmp(a, b)), -1);
+    free(a);
+    free(b);
 }
 
-/* Le premier caractere different determine le resultat. */
-Test(strcmp, premiere_difference)
+/* ------------------------------------------------------------------ */
+/*                     DECALAGES (OFFSETS / ALIGNEMENT)               */
+/* ------------------------------------------------------------------ */
+
+/*
+** Toutes les combinaisons d'alignement de s1 (0..15) et de s2 (0..15),
+** pour toutes les longueurs 0..70 (traverse plusieurs mots de 8 octets).
+** Apres le '\0', le padding est different entre les deux buffers : si
+** ft_strcmp ne s'arrete pas au '\0', le test echoue.
+*/
+Test(ft_strcmp, offsets_chaines_egales, .timeout = 60)
 {
-	cr_assert_eq(sign(ft_strcmp("abc", "abd")),
-		sign(strcmp("abc", "abd")));
-	cr_assert_eq(sign(ft_strcmp("abd", "abc")),
-		sign(strcmp("abd", "abc")));
-	cr_assert_eq(sign(ft_strcmp("abc", "xbc")),
-		sign(strcmp("abc", "xbc")));
-	cr_assert_eq(sign(ft_strcmp("xbc", "abc")),
-		sign(strcmp("xbc", "abc")));
+    size_t  o1, o2, len;
+
+    for (o1 = 0; o1 < 16; o1++)
+        for (o2 = 0; o2 < 16; o2++)
+            for (len = 0; len <= 70; len++)
+            {
+                build(g_a, o1, len, 'A');
+                build(g_b, o2, len, 'B');
+                CHECK2(g_a + o1, g_b + o2, "o1=%zu o2=%zu len=%zu",
+                    o1, o2, len);
+            }
 }
 
-/* Les chaines avec un prefixe commun de longueurs differentes. */
-Test(strcmp, longueurs_differentes)
+/*
+** Pour chaque (o1, o2, len) et chaque position pos de la difference :
+**  - un octet plus grand
+**  - un octet plus petit
+**  - la chaine s2 tronquee a pos (un '\0' prematuré)
+** Dans les deux sens.
+*/
+Test(ft_strcmp, offsets_difference_a_chaque_position, .timeout = 120)
 {
-	cr_assert(ft_strcmp("a", "ab") < 0);
-	cr_assert(ft_strcmp("ab", "a") > 0);
-	cr_assert(ft_strcmp("abc", "abcd") < 0);
-	cr_assert(ft_strcmp("abcd", "abc") > 0);
-	cr_assert(ft_strcmp("abcdef", "abcdefg") < 0);
-	cr_assert(ft_strcmp("abcdefg", "abcdef") > 0);
+    size_t  o1, o2, len, pos;
+
+    for (o1 = 0; o1 < 16; o1++)
+        for (o2 = 0; o2 < 16; o2++)
+            for (len = 1; len <= 70; len++)
+            {
+                build(g_a, o1, len, 'A');
+                build(g_b, o2, len, 'B');
+                for (pos = 0; pos < len; pos++)
+                {
+                    g_b[o2 + pos] = 'y';
+                    CHECK2(g_a + o1, g_b + o2,
+                        "plus grand o1=%zu o2=%zu len=%zu pos=%zu",
+                        o1, o2, len, pos);
+                    g_b[o2 + pos] = 'w';
+                    CHECK2(g_a + o1, g_b + o2,
+                        "plus petit o1=%zu o2=%zu len=%zu pos=%zu",
+                        o1, o2, len, pos);
+                    g_b[o2 + pos] = '\0';
+                    CHECK2(g_a + o1, g_b + o2,
+                        "tronque o1=%zu o2=%zu len=%zu pos=%zu",
+                        o1, o2, len, pos);
+                    g_b[o2 + pos] = 'x';
+                }
+            }
 }
 
-/* Plusieurs caracteres nuls dans les buffers : seul le premier compte. */
-Test(strcmp, premier_zero_uniquement)
+/*
+** Meme idee avec des octets "a risque" pour le SWAR (bit de poids fort,
+** 0x01, 0x7f, 0x80, 0xff...) : faux positifs du haszero, propagation de
+** retenue, comparaison signee vs non signee, etc.
+*/
+Test(ft_strcmp, offsets_octets_speciaux, .timeout = 120)
 {
-	unsigned char	a[] = {'a', 'b', '\0', 'x', 'y', '\0'};
-	unsigned char	b[] = {'a', 'b', '\0', '1', '2', '\0'};
+    static const unsigned char  sp[] = {0x01, 0x7f, 0x80, 0x81, 0xfe, 0xff};
+    size_t  n = sizeof(sp);
+    size_t  o1, o2, len, pos, i, j;
 
-	cr_assert_eq(ft_strcmp((char *)a, (char *)b), 0);
-	cr_assert_eq(ft_strcmp((char *)b, (char *)a), 0);
+    for (o1 = 0; o1 < 16; o1++)
+        for (o2 = 0; o2 < 16; o2 += 3)
+            for (len = 1; len <= 40; len++)
+                for (pos = 0; pos < len; pos++)
+                    for (i = 0; i < n; i++)
+                        for (j = 0; j < n; j++)
+                        {
+                            build(g_a, o1, len, 'A');
+                            build(g_b, o2, len, 'B');
+                            memset(g_a + o1, sp[i], len);
+                            memset(g_b + o2, sp[i], len);
+                            g_b[o2 + pos] = (char)sp[j];
+                            CHECK2(g_a + o1, g_b + o2,
+                                "o1=%zu o2=%zu len=%zu pos=%zu a=%02x b=%02x",
+                                o1, o2, len, pos, sp[i], sp[j]);
+                        }
 }
 
-/* Buffers alloues a la taille exacte : ASan / Valgrind. */
-/* Chaque chaine possede exactement sa zone utile et son '\0'. */
-Test(strcmp, aucune_lecture_hors_buffer)
+/*
+** Exhaustif : toutes les paires (c1, c2) de 0 a 255 a chaque position
+** 0..17 (donc dans tous les octets du 1er, 2e et 3e mot), avec tous les
+** alignements 0..7 pour s1 et s2.
+*/
+Test(ft_strcmp, exhaustif_paires_d_octets, .timeout = 300)
 {
-	unsigned char	*x;
-	unsigned char	*y;
-	size_t			n;
-	int				o1;
-	int				o2;
+    size_t  o1, o2, pos;
+    int     c1, c2;
 
-	for (o1 = 0; o1 < 8; o1++)
-	{
-		for (o2 = 0; o2 < 8; o2++)
-		{
-			for (n = 0; n < MAX_N; n++)
-			{
-				x = malloc(o1 + n + 1);
-				y = malloc(o2 + n + 1);
-				cr_assert_not_null(x);
-				cr_assert_not_null(y);
-
-				memset(x, 0x42, o1 + n + 1);
-				memset(y, 0x42, o2 + n + 1);
-				x[o1 + n] = '\0';
-				y[o2 + n] = '\0';
-
-				cr_assert_eq(ft_strcmp((char *)x + o1,
-						(char *)y + o2), 0,
-					"chaines egales (o1=%d o2=%d n=%zu)", o1, o2, n);
-
-				if (n > 0)
-				{
-					y[o2 + n - 1] = 0x43;
-					cr_assert_eq(sign(ft_strcmp((char *)x + o1,
-								(char *)y + o2)),
-							sign(strcmp((char *)x + o1,
-								(char *)y + o2)),
-						"derniere difference non vue (o1=%d o2=%d n=%zu)",
-						o1, o2, n);
-				}
-				free(x);
-				free(y);
-			}
-		}
-	}
+    for (o1 = 0; o1 < 8; o1++)
+        for (o2 = 0; o2 < 8; o2++)
+            for (pos = 0; pos < 18; pos++)
+            {
+                memset(g_a, 'Q', BUFSZ);
+                memset(g_b, 'R', BUFSZ);
+                memset(g_a + o1, 'k', pos);
+                memset(g_b + o2, 'k', pos);
+                g_a[o1 + pos + 1] = 'z';
+                g_a[o1 + pos + 2] = '\0';
+                g_b[o2 + pos + 1] = 'z';
+                g_b[o2 + pos + 2] = '\0';
+                for (c1 = 0; c1 < 256; c1++)
+                {
+                    g_a[o1 + pos] = (char)c1;
+                    for (c2 = 0; c2 < 256; c2++)
+                    {
+                        g_b[o2 + pos] = (char)c2;
+                        CHECK(g_a + o1, g_b + o2,
+                            "o1=%zu o2=%zu pos=%zu c1=%02x c2=%02x",
+                            o1, o2, pos, c1, c2);
+                    }
+                }
+            }
 }
 
-/* Gros buffer : egalite puis differences a plusieurs positions. */
-Test(strcmp, gros_buffer)
+/*
+** Fuzz deterministe (graine fixe) : alphabet pieges, longueurs et
+** alignements aleatoires, mutation / troncature aleatoire.
+*/
+Test(ft_strcmp, fuzz_aleatoire, .timeout = 120)
 {
-	size_t			n = 1 << 20;
-	unsigned char	*a = malloc(n + 16);
-	unsigned char	*b = malloc(n + 16);
-	size_t			pos[] = {0, 1, 7, 8, 4096,
-		(1 << 19) + 5, (1 << 20) - 1};
-	size_t			i;
+    static const unsigned char  alpha[] = {
+        0x01, 0x02, 0x7e, 0x7f, 0x80, 0x81, 0xfe, 0xff, 'a', 'b', 'z', ' '};
+    size_t  n = sizeof(alpha);
+    size_t  it, i, len, o1, o2, m;
 
-	cr_assert_not_null(a);
-	cr_assert_not_null(b);
-
-	memset(a, 0x42, n + 16);
-	memset(b, 0x42, n + 16);
-	a[n] = '\0';
-	b[n] = '\0';
-
-	cr_assert_eq(ft_strcmp((char *)a + 3, (char *)b + 5), 0,
-		"gros buffer egal");
-
-	for (i = 0; i < sizeof(pos) / sizeof(pos[0]); i++)
-	{
-		b[5 + pos[i]] = 0x43;
-		cr_assert_eq(sign(ft_strcmp((char *)a + 3, (char *)b + 5)),
-			sign(strcmp((char *)a + 3, (char *)b + 5)),
-			"difference a pos=%zu non vue", pos[i]);
-		b[5 + pos[i]] = 0x42;
-	}
-
-	free(a);
-	free(b);
+    srand(42);
+    for (it = 0; it < 500000; it++)
+    {
+        memset(g_a, 'Q', BUFSZ);
+        memset(g_b, 'R', BUFSZ);
+        o1 = (size_t)rand() % 16;
+        o2 = (size_t)rand() % 16;
+        len = (size_t)rand() % 70;
+        for (i = 0; i < len; i++)
+        {
+            g_a[o1 + i] = (char)alpha[(size_t)rand() % n];
+            g_b[o2 + i] = g_a[o1 + i];
+        }
+        g_a[o1 + len] = '\0';
+        g_b[o2 + len] = '\0';
+        if (rand() % 4 != 0)
+        {
+            m = (size_t)rand() % (len + 1);
+            if (rand() % 3 == 0)
+                g_b[o2 + m] = '\0';
+            else
+                g_b[o2 + m] = (char)alpha[(size_t)rand() % n];
+        }
+        CHECK2(g_a + o1, g_b + o2, "it=%zu o1=%zu o2=%zu len=%zu",
+            it, o1, o2, len);
+    }
 }
 
-/* Benchmark indicatif : ne fait jamais echouer les tests. */
-static double	bench(int (*volatile f)(const char *, const char *),
-					const char *p, const char *q)
-{
-	struct timespec	t0;
-	struct timespec	t1;
-	volatile int	sink;
-	int				i;
+/* ------------------------------------------------------------------ */
+/*                  LECTURES HORS DE LA CHAINE (PAGE GUARD)           */
+/* ------------------------------------------------------------------ */
 
-	clock_gettime(CLOCK_MONOTONIC, &t0);
-	i = 0;
-	while (i < 2000)
-	{
-		sink = f(p, q);
-		i++;
-	}
-	clock_gettime(CLOCK_MONOTONIC, &t1);
-	(void)sink;
-	return ((t1.tv_sec - t0.tv_sec)
-		+ (t1.tv_nsec - t0.tv_nsec) / 1e9);
+/*
+** La chaine se termine pile avant une page PROT_NONE. Un SWAR correct qui
+** lit des mots ALIGNES ne depasse jamais la page ; un SWAR qui lit 8 octets
+** non alignes au-dela du '\0' fait un segfault (Criterion le signale comme
+** un crash). Les deux chaines ont la meme longueur donc le meme alignement
+** de fin.
+*/
+Test(ft_strcmp, pas_de_lecture_apres_le_nul, .timeout = 60)
+{
+    long    pg = sysconf(_SC_PAGESIZE);
+    char    *m1;
+    char    *m2;
+    char    *s1;
+    char    *s2;
+    size_t  len, pos;
+
+    m1 = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    m2 = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    cr_assert_neq(m1, MAP_FAILED);
+    cr_assert_neq(m2, MAP_FAILED);
+    cr_assert_eq(mprotect(m1 + pg, pg, PROT_NONE), 0);
+    cr_assert_eq(mprotect(m2 + pg, pg, PROT_NONE), 0);
+    for (len = 0; len <= 100; len++)
+    {
+        s1 = m1 + pg - (len + 1);
+        s2 = m2 + pg - (len + 1);
+        memset(s1, 'x', len);
+        memset(s2, 'x', len);
+        s1[len] = '\0';
+        s2[len] = '\0';
+        CHECK2(s1, s2, "egales len=%zu", len);
+        for (pos = 0; pos < len; pos++)
+        {
+            s2[pos] = 'y';
+            CHECK2(s1, s2, "plus grand len=%zu pos=%zu", len, pos);
+            s2[pos] = 'w';
+            CHECK2(s1, s2, "plus petit len=%zu pos=%zu", len, pos);
+            s2[pos] = 'x';
+        }
+    }
+    munmap(m1, 2 * pg);
+    munmap(m2, 2 * pg);
 }
 
-Test(strcmp, vitesse, .timeout = 120)
+/* ------------------------------------------------------------------ */
+/*                              BENCHMARK                             */
+/* ------------------------------------------------------------------ */
+
+typedef int (*cmp_fn)(const char *, const char *);
+
+static volatile int g_sink;
+
+static int  naive_strcmp(const char *a, const char *b)
 {
-	size_t			n = 1 << 20;
-	char			*p = malloc(n + 16);
-	char			*q = malloc(n + 16);
-	int				(*volatile mine)(const char *, const char *) = ft_strcmp;
-	int				(*volatile libc)(const char *, const char *) = strcmp;
+    while (*a && *a == *b)
+    {
+        a++;
+        b++;
+    }
+    return ((unsigned char)*a - (unsigned char)*b);
+}
 
-	cr_assert_not_null(p);
-	cr_assert_not_null(q);
+static double   now(void)
+{
+    struct timespec t;
 
-	memset(p, 'A', n + 16);
-	memset(q, 'A', n + 16);
-	p[n] = '\0';
-	q[n] = '\0';
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return ((double)t.tv_sec + (double)t.tv_nsec / 1e9);
+}
 
-	cr_log_info("Vitesse (2000 comparaisons de %zu octets)", n);
-	cr_log_info("  [meme alignement]");
-	cr_log_info("    ft_strcmp : %.3f s", bench(mine, p, q));
-	cr_log_info("    strcmp    : %.3f s", bench(libc, p, q));
+/* Meilleur temps (en ns par appel) sur `reps` mesures de `iters` appels. */
+__attribute__((noinline))
+static double   bench_fn(cmp_fn volatile f, const char *a, const char *b,
+                    size_t iters, int reps)
+{
+    double  best = 1e30;
+    double  t0;
+    double  dt;
+    size_t  i;
+    int     r;
+    int     acc;
 
-	cr_log_info("  [meme desalignement : +1 / +1]");
-	cr_log_info("    ft_strcmp : %.3f s", bench(mine, p + 1, q + 1));
-	cr_log_info("    strcmp    : %.3f s", bench(libc, p + 1, q + 1));
+    acc = 0;
+    for (i = 0; i < 100; i++)
+        acc += f(a, b);
+    for (r = 0; r < reps; r++)
+    {
+        t0 = now();
+        for (i = 0; i < iters; i++)
+            acc += f(a, b);
+        dt = now() - t0;
+        if (dt < best)
+            best = dt;
+    }
+    g_sink = acc;
+    return (best / (double)iters * 1e9);
+}
 
-	cr_log_info("  [desalignements differents : +1 / +3]");
-	cr_log_info("    ft_strcmp : %.3f s", bench(mine, p + 1, q + 3));
-	cr_log_info("    strcmp    : %.3f s", bench(libc, p + 1, q + 3));
+static void run_case(size_t size, size_t o1, size_t o2)
+{
+    size_t  cap = ((size + 64 + 63) / 64) * 64 + 64;
+    char    *ra = NULL;
+    char    *rb = NULL;
+    size_t  iters = ((size_t)16 << 20) / (size + 1);
+    double  t_ft;
+    double  t_libc;
+    double  t_naive;
 
-	free(p);
-	free(q);
+    if (iters < 16)
+        iters = 16;
+    cr_assert_eq(posix_memalign((void **)&ra, 64, cap), 0);
+    cr_assert_eq(posix_memalign((void **)&rb, 64, cap), 0);
+    memset(ra, 'x', cap);
+    memset(rb, 'x', cap);
+    ra[o1 + size] = '\0';
+    rb[o2 + size] = '\0';
+    /* Chaines egales = pire cas (il faut parcourir toute la chaine). */
+    t_ft = bench_fn(ft_strcmp, ra + o1, rb + o2, iters, 5);
+    t_libc = bench_fn(strcmp, ra + o1, rb + o2, iters, 5);
+    t_naive = bench_fn(naive_strcmp, ra + o1, rb + o2, iters, 3);
+    cr_log_info("%8zu  %zu/%zu | ft %9.1f ns %6.2f GB/s | libc %9.1f ns "
+        "%6.2f GB/s | naive %9.1f ns %5.2f GB/s | libc/ft = %.2f",
+        size, o1, o2,
+        t_ft, (double)size / t_ft,
+        t_libc, (double)size / t_libc,
+        t_naive, (double)size / t_naive,
+        t_libc / t_ft);
+    free(ra);
+    free(rb);
+}
+
+/*
+** A titre indicatif : ne fait jamais echouer le test (sauf crash).
+** Colonnes : taille | alignement s1/s2 | temps par appel et debit.
+** "libc/ft" > 1 => ton ft_strcmp est plus rapide que la libc.
+** Pense a compiler en -O2 pour des resultats representatifs.
+*/
+Test(ft_strcmp, benchmark, .timeout = 600)
+{
+    static const size_t sizes[] = {
+        1, 7, 8, 15, 16, 31, 64, 255, 1024, 4096, 1 << 16, 1 << 20};
+    static const size_t al[][2] = {{0, 0}, {3, 3}, {1, 5}};
+    size_t  i, j;
+
+    cr_log_info("Benchmark ft_strcmp (chaines egales = pire cas)");
+    cr_log_info("%8s  %3s | %s", "taille", "o/o", "resultats");
+    for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
+        for (j = 0; j < sizeof(al) / sizeof(al[0]); j++)
+            run_case(sizes[i], al[j][0], al[j][1]);
 }
